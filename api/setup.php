@@ -13,8 +13,13 @@ foreach ([
     "CREATE TABLE IF NOT EXISTS requests (id $id, created_at DATETIME NOT NULL, name VARCHAR(100) NOT NULL, phone VARCHAR(30) NOT NULL,
        email VARCHAR(120) NOT NULL DEFAULT '', district VARCHAR(60) NOT NULL DEFAULT '', school VARCHAR(150) NOT NULL,
        ages VARCHAR(100) NOT NULL DEFAULT '', comment VARCHAR(1000) NOT NULL DEFAULT '', status VARCHAR(20) NOT NULL DEFAULT 'new')$tail",
-    "CREATE TABLE IF NOT EXISTS news (id $id, created_at DATETIME NOT NULL, cat VARCHAR(20) NOT NULL, title VARCHAR(200) NOT NULL,
-       text VARCHAR(1000) NOT NULL DEFAULT '', url VARCHAR(500) NOT NULL DEFAULT '')$tail",
+    "CREATE TABLE IF NOT EXISTS joins (id $id, created_at DATETIME NOT NULL, role VARCHAR(20) NOT NULL, fio VARCHAR(100) NOT NULL,
+       org VARCHAR(150) NOT NULL DEFAULT '', detail VARCHAR(150) NOT NULL DEFAULT '', contact VARCHAR(150) NOT NULL,
+       comment VARCHAR(500) NOT NULL DEFAULT '', status VARCHAR(20) NOT NULL DEFAULT 'new')$tail",
+    "CREATE TABLE IF NOT EXISTS news (id $id, created_at DATETIME NOT NULL, cat VARCHAR(20) NOT NULL DEFAULT 'project',
+       kind VARCHAR(20) NOT NULL DEFAULT 'news', tags VARCHAR(100) NOT NULL DEFAULT '', title VARCHAR(200) NOT NULL,
+       subtitle VARCHAR(300) NOT NULL DEFAULT '', text VARCHAR(1000) NOT NULL DEFAULT '', url VARCHAR(500) NOT NULL DEFAULT '',
+       image VARCHAR(500) NOT NULL DEFAULT '')$tail",
     "CREATE TABLE IF NOT EXISTS admins (id $id, login VARCHAR(60) NOT NULL UNIQUE, pass_hash VARCHAR(255) NOT NULL, created_at DATETIME NOT NULL,
        name VARCHAR(100) NOT NULL DEFAULT '', role VARCHAR(20) NOT NULL DEFAULT 'viewer', active SMALLINT NOT NULL DEFAULT 1)$tail",
     "CREATE TABLE IF NOT EXISTS audit (id $id, created_at DATETIME NOT NULL, admin_login VARCHAR(60) NOT NULL, action VARCHAR(40) NOT NULL,
@@ -28,6 +33,15 @@ try { $pdo->query('SELECT role FROM admins LIMIT 1'); } catch (PDOException $e) 
     $pdo->exec("ALTER TABLE admins ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'viewer'");
     $pdo->exec("ALTER TABLE admins ADD COLUMN active SMALLINT NOT NULL DEFAULT 1");
     $pdo->exec("UPDATE admins SET role = 'superadmin'");
+}
+
+// Миграция публикаций до типов и тегов: новые колонки, старые рубрики переносятся в теги.
+try { $pdo->query('SELECT kind FROM news LIMIT 1'); } catch (PDOException $e) {
+    $pdo->exec("ALTER TABLE news ADD COLUMN kind VARCHAR(20) NOT NULL DEFAULT 'news'");
+    $pdo->exec("ALTER TABLE news ADD COLUMN tags VARCHAR(100) NOT NULL DEFAULT ''");
+    $pdo->exec("ALTER TABLE news ADD COLUMN subtitle VARCHAR(300) NOT NULL DEFAULT ''");
+    $pdo->exec("ALTER TABLE news ADD COLUMN image VARCHAR(500) NOT NULL DEFAULT ''");
+    $pdo->exec("UPDATE news SET tags = 'zrenie' WHERE cat = 'eyes' AND tags = ''");
 }
 
 $hasAdmin = (int)$pdo->query('SELECT COUNT(*) FROM admins')->fetchColumn() > 0;

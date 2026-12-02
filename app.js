@@ -38,7 +38,7 @@ const CAT_TAG = { project: "О проекте", eyes: "Зрение" };
 let NEWS_ALL = NEWS;
 function renderNews(filter) {
   const limit = Number(newsList.dataset.limit) || NEWS_ALL.length;
-  newsList.innerHTML = NEWS_ALL.filter((n) => filter === "all" || n.cat === filter).slice(0, limit).map((n) => `
+  newsList.innerHTML = NEWS_ALL.filter((n) => filter === "all" || n.cat === filter || (n.tags || "").split(",").includes(filter)).slice(0, limit).map((n) => `
     <article class="post">
       <div class="post__img">${n.src}</div>
       <div class="post__body">
@@ -58,8 +58,11 @@ if (newsList) {
   renderNews("all");
   if (typeof Store !== "undefined") Store.listNews().then((own) => {
     if (!own.length) return;
-    NEWS_ALL = [...own.map((n) => ({ cat: n.cat, tag: CAT_TAG[n.cat] || "О проекте", src: "БПЗ", date: fmtDate(n.created_at),
-      title: esc(n.title), text: esc(n.text), url: esc(n.url) })), ...NEWS];
+    NEWS_ALL = [...own.map((n) => {
+      const firstTag = (n.tags || "").split(",").filter(Boolean)[0];
+      return { cat: n.cat || "project", tags: n.tags || "", tag: (typeof NEWS_TAGS !== "undefined" && NEWS_TAGS[firstTag]) || CAT_TAG[n.cat] || "О проекте",
+        src: "БПЗ", date: fmtDate(n.created_at), title: esc(n.title), text: esc(n.subtitle || n.text), url: esc(n.url) };
+    }), ...NEWS];
     const active = document.querySelector("[data-f].is-active");
     renderNews(active ? active.dataset.f : "all");
   });

@@ -1,6 +1,6 @@
 // Слой данных сайта. На хостинге с PHP работает через api/, а там, где сервера нет
 // (GitHub Pages, локальный файл, предпросмотр), — в демо-режиме на localStorage.
-const DEMO_KEY = "bpz-demo-v5";
+const DEMO_KEY = "bpz-demo-v6";
 const DEMO_PASSWORD = "demo";
 
 // Роли и права — те же, что PERMS в api/lib.php (сервер проверяет сам, здесь — для интерфейса).
@@ -10,12 +10,23 @@ const PERMS = {
   "requests.edit": ["superadmin", "coordinator"],
   "requests.delete": ["superadmin"],
   "requests.export": ["superadmin", "coordinator"],
+  "joins.view": ["superadmin", "coordinator"],
+  "joins.edit": ["superadmin", "coordinator"],
+  "joins.delete": ["superadmin"],
+  "joins.export": ["superadmin", "coordinator"],
   "summary.view": ["superadmin", "coordinator", "editor", "viewer"],
   "news.manage": ["superadmin", "coordinator", "editor"],
   "users.manage": ["superadmin"],
   "audit.view": ["superadmin"],
 };
 const can = (user, perm) => !!user && (PERMS[perm] || []).includes(user.role);
+
+// Анкеты «Присоединиться к БПЗ» и публикации — те же справочники, что в api/join.php и api/admin.php.
+const JOIN_ROLES = ["parent", "teacher", "medic", "activist", "schoolkid"];
+const JOIN_ROLE_NAMES = { parent: "Родитель", teacher: "Педагог", medic: "Медик", activist: "Активист", schoolkid: "Школьник" };
+const JOIN_STATUS = { new: "Новая", work: "В работе", done: "Принята", rejected: "Отклонена" };
+const NEWS_KINDS = { news: "Новости", analytics: "Аналитика", method: "Методические рекомендации", press: "Пресса о проекте" };
+const NEWS_TAGS = { osanka: "Осанка", pitanie: "Питание", repro: "Репродуктивное здоровье", zrenie: "Зрение" };
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const nowIso = () => new Date().toISOString().slice(0, 19).replace("T", " ");
@@ -61,6 +72,11 @@ const demo = {
         { id: 2, created_at: "2026-10-07 09:00:00", name: "Игорь", phone: "+7 900 000-00-02", email: "", district: "Советский", school: "Школа № 12", ages: "11–12 лет", comment: "", status: "new" },
         { id: 3, created_at: "2026-10-08 11:00:00", name: "Марина", phone: "+7 900 000-00-03", email: "", district: "Левобережный", school: "Гимназия № 9", ages: "9–10 лет", comment: "", status: "planned" },
       ],
+      joins: [
+        { id: 4, created_at: "2026-11-20 08:30:00", role: "teacher", fio: "Петрова Ольга Ивановна", org: "Лицей № 3", detail: "учитель биологии", contact: "+7 900 000-00-11", comment: "", status: "new" },
+        { id: 5, created_at: "2026-11-21 12:10:00", role: "medic", fio: "Сидоров Павел Андреевич", org: "Детская поликлиника № 5", detail: "офтальмолог", contact: "sidorov@example.ru", comment: "", status: "work" },
+        { id: 6, created_at: "2026-11-25 15:00:00", role: "schoolkid", fio: "Ким Даша", org: "Школа № 12", detail: "7Б", contact: "+7 900 000-00-12", comment: "Хочу волонтёрить на акциях", status: "new" },
+      ],
     };
   },
   save(s) { try { localStorage.setItem(DEMO_KEY, JSON.stringify(s)); } catch (e) {} },
@@ -84,9 +100,32 @@ const Store = {
     demo.edit((s) => s.requests.unshift({ id: s.nextId++, created_at: nowIso(), ...r, ages: (r.ages || []).join(", "), status: "new" }));
   },
 
-  async listNews() {
-    if (await apiReady) { try { return (await call("news.php")).news; } catch (e) { return []; } }
-    return demo.load().news;
+  // Анкета «Присоединиться к БПЗ»: { role, fio, org, detail, contact, comment, consent }.
+  // Проверки повторяют api/join.php, чтобы демо и сервер вели себя одинаково.
+  async submitJoin(j) {
+    const check = () => {
+      if (!JOIN_ROLES.includes(j.role)) throw new Error("Выберите, кто вы: родитель, педагог, медик, активист или школьник.");
+      if (!j.fio) throw new Error("Укажите ФИО.");
+      if (!j.org && j.role !== "activist") throw new Error(j.role === "medic" ? "Укажите медучреждение." : "Укажите школу.");
+      if ((j.contact || "").replace(/\D/g, "").length < 10 && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(j.contact || "")) throw new Error("Укажите телефон (не меньше 10 цифр) или email для связи.");
+      if (j.consent !== true) throw new Error("Нужно согласие на обработку персональных данных.");
+    };
+    if (await apiReady) return call("join.php", { method: "POST", data: j });
+    check();
+    demo.edit((s) => s.joins.unshift({ id: s.nextId++, created_at: nowIso(), role: j.role, fio: j.fio, org: j.org || "", detail: j.detail || "", contact: j.contact, comment: j.comment || "", status: "new" }));
+  },
+
+  // Публикации. filter — { kind: "news|analytics|method|press", tag: "osanka|pitanie|repro|zrenie" }.
+  async listNews(filter = {}) {
+    const match = (n) => (!filter.kind || n.kind === filter.kind || (!n.kind && filter.kind === "news"))
+      && (!filter.tag || (n.tags || "").split(",").includes(filter.tag));
+    if (await apiReady) {
+      try {
+        const q = new URLSearchParams(Object.entries(filter).filter(([, v]) => v)).toString();
+        return (await call("news.php" + (q ? "?" + q : ""))).news;
+      } catch (e) { return []; }
+    }
+    return demo.load().news.filter(match);
   },
 
   // ----- вход -----
@@ -148,6 +187,41 @@ const Store = {
       reqs.map((r) => [new Date(r.created_at.replace(" ", "T") + "Z").toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }).replace(",", ""), r.school, r.district, r.ages, r.name, r.phone, r.email, r.comment, STATUS[r.status] || r.status]),
       [16, 24, 18, 18, 16, 18, 24, 40, 18], "Заявки");
   },
+  // ----- анкеты «Присоединиться к БПЗ» -----
+  async joins() {
+    if (await apiReady) return (await call("admin.php?action=joins")).joins;
+    demo.need("joins.view");
+    return demo.load().joins;
+  },
+  async setJoinStatus(id, status) {
+    if (await apiReady) return call("admin.php?action=join_status", { method: "POST", data: { id, status } });
+    demo.need("joins.edit");
+    demo.edit((s) => { s.joins.find((r) => r.id === id).status = status; demo.log(s, "join_status", `Анкета #${id} → ${JOIN_STATUS[status]}`); });
+  },
+  async deleteJoin(id) {
+    if (await apiReady) return call("admin.php?action=delete_join", { method: "POST", data: { id } });
+    demo.need("joins.delete");
+    demo.edit((s) => { s.joins = s.joins.filter((r) => r.id !== id); demo.log(s, "join_delete", `Анкета #${id}`); });
+  },
+  async exportJoins() {
+    if (await apiReady) {
+      const res = await fetch("api/admin.php?action=export_joins", { credentials: "same-origin" });
+      if (!res.ok || (res.headers.get("Content-Type") || "").includes("json")) {
+        let msg = "Не удалось выгрузить файл.";
+        try { msg = (await res.json()).error || msg; } catch (e) {}
+        throw new Error(msg);
+      }
+      return res.blob();
+    }
+    demo.need("joins.export");
+    const jns = demo.load().joins;
+    demo.edit((s) => demo.log(s, "joins_export", "Строк: " + jns.length));
+    return buildXlsx(["Дата (МСК)", "Кто", "ФИО", "Организация", "Уточнение", "Контакт для связи", "Комментарий", "Статус"],
+      jns.map((r) => [new Date(r.created_at.replace(" ", "T") + "Z").toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }).replace(",", ""),
+        JOIN_ROLE_NAMES[r.role] || r.role, r.fio, r.org, r.detail, r.contact, r.comment, JOIN_STATUS[r.status] || r.status]),
+      [16, 12, 26, 24, 22, 22, 36, 12], "Анкеты");
+  },
+
   async summary() {
     if (await apiReady) return call("admin.php?action=summary");
     demo.need("summary.view");
@@ -158,7 +232,10 @@ const Store = {
       const g = (m[k] = m[k] || { school: r.school, district: r.district, n: 0, open: 0 });
       g.n++; if (r.status === "new" || r.status === "work") g.open++;
     });
-    return { total: reqs.length, byStatus, schools: Object.values(m).sort((a, b) => b.n - a.n) };
+    const jns = demo.load().joins, byRole = { parent: 0, teacher: 0, medic: 0, activist: 0, schoolkid: 0 };
+    jns.forEach((r) => { byRole[r.role]++; });
+    return { total: reqs.length, byStatus, schools: Object.values(m).sort((a, b) => b.n - a.n),
+      joins: { total: jns.length, new: jns.filter((r) => r.status === "new").length, byRole } };
   },
 
   // ----- новости -----
@@ -167,7 +244,10 @@ const Store = {
     demo.need("news.manage");
     if (!n.title) throw new Error("Укажите заголовок.");
     if (n.url && !/^https?:\/\//i.test(n.url)) throw new Error("Ссылка должна начинаться с https://");
-    demo.edit((s) => { s.news.unshift({ id: s.nextId++, created_at: nowIso(), ...n }); demo.log(s, "news_add", n.title); });
+    if ((n.kind === "method" || n.kind === "press") && !n.url) throw new Error(n.kind === "method" ? "Для методических рекомендаций укажите ссылку на PDF." : "Для прессы укажите ссылку на публикацию.");
+    const tags = [...new Set((n.tags || []).filter((t) => NEWS_TAGS[t]))].slice(0, 8);
+    const kind = NEWS_KINDS[n.kind] ? n.kind : "news";
+    demo.edit((s) => { s.news.unshift({ id: s.nextId++, created_at: nowIso(), kind, tags: tags.join(","), title: n.title, subtitle: n.subtitle || "", text: n.text || "", url: n.url || "", image: n.image || "" }); demo.log(s, "news_add", n.title); });
   },
   async deleteNews(id) {
     if (await apiReady) return call("admin.php?action=delete_news", { method: "POST", data: { id } });
