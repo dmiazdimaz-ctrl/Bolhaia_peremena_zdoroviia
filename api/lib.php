@@ -92,6 +92,10 @@ const PERMS = [
     'requests.edit'   => ['superadmin', 'coordinator'],
     'requests.delete' => ['superadmin'],
     'requests.export' => ['superadmin', 'coordinator'],
+    'joins.view'      => ['superadmin', 'coordinator'],
+    'joins.edit'      => ['superadmin', 'coordinator'],
+    'joins.delete'    => ['superadmin'],
+    'joins.export'    => ['superadmin', 'coordinator'],
     'summary.view'    => ['superadmin', 'coordinator', 'editor', 'viewer'],
     'news.manage'     => ['superadmin', 'coordinator', 'editor'],
     'users.manage'    => ['superadmin'],
@@ -132,6 +136,7 @@ function audit(?array $admin, string $action, string $details = ''): void {
 function cleanup_old_requests(): void {
     $days = (int)(config()['retention_days'] ?? 365);
     db()->prepare('DELETE FROM requests WHERE created_at < ?')->execute([gmdate('Y-m-d H:i:s', time() - $days * 86400)]);
+    db()->prepare('DELETE FROM joins WHERE created_at < ?')->execute([gmdate('Y-m-d H:i:s', time() - $days * 86400)]);
 }
 
 function send_mail(string $to, string $subject, string $text): bool {

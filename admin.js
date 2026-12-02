@@ -1,6 +1,5 @@
-// Вход координатора и панель администратора: заявки родителей и новости.
+// Вход координатора и панель администратора: заявки родителей, анкеты и публикации.
 const REQ_STATUS = { new: "Новая", work: "В работе", planned: "Выезд запланирован", done: "Проведено", rejected: "Отклонена" };
-const CATS = { project: "О проекте", eyes: "Зрение" };
 
 // ---------- Вход ----------
 const loginForm = document.getElementById("loginForm");
@@ -41,15 +40,17 @@ function showError(text) {
 
 const ACTIONS = {
   setup: "Настройка сайта", login: "Вход", login_failed: "Неудачный вход", logout: "Выход", password_change: "Смена своего пароля",
-  request_status: "Статус заявки", request_delete: "Удаление заявки", requests_export: "Выгрузка в Excel", news_add: "Новость добавлена", news_delete: "Новость удалена",
+  request_status: "Статус заявки", request_delete: "Удаление заявки", requests_export: "Выгрузка в Excel", news_add: "Публикация добавлена", news_delete: "Публикация удалена",
+  join_status: "Статус анкеты", join_delete: "Удаление анкеты", joins_export: "Выгрузка анкет в Excel",
   user_create: "Пользователь создан", user_update: "Пользователь изменён", user_password_reset: "Сброс пароля",
 };
 
 async function render(me) {
   const tabs = [
     can(me, "requests.view") && ["requests", "Заявки родителей"],
+    can(me, "joins.view") && ["joins", "Анкеты"],
     ["summary", "Сводка"],
-    can(me, "news.manage") && ["news", "Новости"],
+    can(me, "news.manage") && ["news", "Публикации"],
     can(me, "users.manage") && ["users", "Пользователи"],
     can(me, "audit.view") && ["audit", "Журнал"],
     ["account", "Учётная запись"],
@@ -60,6 +61,7 @@ async function render(me) {
   try {
     const load = {
       requests: async () => ({ requests: await Store.requests() }),
+      joins: async () => ({ joins: await Store.joins() }),
       summary: async () => ({ summary: await Store.summary() }),
       news: async () => ({ news: await Store.listNews() }),
       users: async () => ({ users: await Store.users() }),
@@ -81,7 +83,7 @@ async function render(me) {
     render(me);
   }));
   const body = document.getElementById("adminBody");
-  const views = { requests: viewRequests, summary: viewSummary, news: viewNews, users: viewUsers, audit: viewAudit, account: viewAccount };
+  const views = { requests: viewRequests, joins: viewJoins, summary: viewSummary, news: viewNews, users: viewUsers, audit: viewAudit, account: viewAccount };
   views[adminTab](body, { ...data, me, refresh: () => render(me) });
 }
 
@@ -129,14 +131,59 @@ function alertRow(el, text) {
   td.insertAdjacentHTML("beforeend", `<p class="form__error">${esc(text)}</p>`);
 }
 
+function viewJoins(body, { joins, me, refresh }) {
+  if (!joins.length) {
+    body.innerHTML = `<div class="card empty"><h3>Анкет пока нет</h3><p class="muted">Здесь появятся анкеты из блока «Присоединиться к БПЗ»: родителей, педагогов, медиков, активистов и школьников.</p></div>`;
+    return;
+  }
+  const edit = can(me, "joins.edit"), del = can(me, "joins.delete");
+  body.innerHTML = `<div class="card"><div class="card__head"><h3>Все анкеты <span class="muted">(${joins.length})</span></h3>
+    ${can(me, "joins.export") ? `<button class="btn btn--sm btn--outline" id="exportJoinsXlsx">⬇ Выгрузить в Excel</button>` : ""}</div>
+    <p class="form__error" id="exportJoinsError" hidden></p><div class="table-scroll"><table class="tbl">
+    <thead><tr><th>Дата</th><th>Кто</th><th>ФИО</th><th>Организация</th><th>Контакт</th><th>Комментарий</th><th>Статус</th>${del ? "<th></th>" : ""}</tr></thead><tbody>
+    ${joins.map((r) => `<tr><td>${fmtDate(r.created_at)}</td><td>${JOIN_ROLE_NAMES[r.role] || esc(r.role)}</td><td>${esc(r.fio)}</td>
+      <td>${esc(r.org || "—")}${r.detail ? `<br><span class="muted">${esc(r.detail)}</span>` : ""}</td>
+      <td>${esc(r.contact)}</td>
+      <td>${esc(r.comment || "—")}</td>
+      <td>${edit ? `<select class="req-status" data-join="${r.id}" aria-label="Статус анкеты">${Object.entries(JOIN_STATUS).map(([k, t]) => `<option value="${k}" ${k === r.status ? "selected" : ""}>${t}</option>`).join("")}</select>`
+        : `<span class="status status--${r.status === "new" ? "pending" : "active"}">${JOIN_STATUS[r.status]}</span>`}</td>
+      ${del ? `<td class="tbl__act"><button class="btn btn--sm btn--outline" data-deljoin="${r.id}" aria-label="Удалить анкету">✕</button></td>` : ""}</tr>`).join("")}
+    </tbody></table></div></div>`;
+  const exp = document.getElementById("exportJoinsXlsx");
+  if (exp) exp.addEventListener("click", async () => {
+    const err = document.getElementById("exportJoinsError");
+    err.hidden = true; exp.disabled = true; exp.textContent = "Готовим файл…";
+    try {
+      const blob = await Store.exportJoins();
+      const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `ankety-bpz-${new Date().toISOString().slice(0, 10)}.xlsx` });
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+    finally { exp.disabled = false; exp.textContent = "⬇ Выгрузить в Excel"; }
+  });
+  body.querySelectorAll("[data-join]").forEach((sel) => sel.addEventListener("change", async () => {
+    try { await Store.setJoinStatus(Number(sel.dataset.join), sel.value); refresh(); } catch (ex) { alertRow(sel, ex.message); }
+  }));
+  body.querySelectorAll("[data-deljoin]").forEach((b) => b.addEventListener("click", async () => {
+    if (!b.dataset.confirm) { b.dataset.confirm = "1"; b.textContent = "Удалить?"; return; }
+    try { await Store.deleteJoin(Number(b.dataset.deljoin)); refresh(); } catch (ex) { alertRow(b, ex.message); }
+  }));
+}
+
 function viewSummary(body, { summary, me }) {
-  const st = summary.byStatus;
+  const st = summary.byStatus, jn = summary.joins || null;
   body.innerHTML = `<div class="kpis">
       <div class="kpi"><span class="kpi__v">${summary.total}</span><span class="kpi__l">всего заявок</span></div>
       <div class="kpi"><span class="kpi__v">${st.new}</span><span class="kpi__l">новых</span></div>
       <div class="kpi"><span class="kpi__v">${summary.schools.length}</span><span class="kpi__l">школ в заявках</span></div>
       <div class="kpi"><span class="kpi__v">${st.planned + st.done}</span><span class="kpi__l">выездов запланировано и проведено</span></div>
+      ${jn ? `<div class="kpi"><span class="kpi__v">${jn.total}</span><span class="kpi__l">анкет «Присоединиться»</span></div>
+      <div class="kpi"><span class="kpi__v">${jn.new}</span><span class="kpi__l">новых анкет</span></div>` : ""}
     </div>
+    ${jn && jn.total ? `<div class="card"><h3>Анкеты «Присоединиться к БПЗ»</h3><div class="table-scroll"><table class="tbl">
+      <thead><tr><th>Кто</th><th>Анкет</th></tr></thead><tbody>
+      ${Object.entries(jn.byRole).filter(([, n]) => n > 0).map(([k, n]) => `<tr><td>${JOIN_ROLE_NAMES[k] || esc(k)}</td><td><b>${n}</b></td></tr>`).join("")}</tbody></table></div>
+      ${can(me, "joins.view") ? "" : `<p class="muted">Контакты из анкет видны только координаторам.</p>`}</div>` : ""}
     <div class="card"><h3>Школы по числу заявок</h3>${summary.schools.length ? `<div class="table-scroll"><table class="tbl">
       <thead><tr><th>Школа</th><th>Район</th><th>Заявок</th><th>Ждут ответа</th></tr></thead><tbody>
       ${summary.schools.map((t) => `<tr><td>${esc(t.school)}</td><td>${esc(t.district)}</td><td><b>${t.n}</b></td><td>${t.open}</td></tr>`).join("")}</tbody></table></div>`
@@ -147,27 +194,42 @@ function viewSummary(body, { summary, me }) {
 function viewNews(body, { news, refresh }) {
   body.innerHTML = `<div class="grid2 grid2--top">
     <form class="card form" id="newsForm" novalidate>
-      <h3>Добавить новость</h3>
+      <h3>Добавить публикацию</h3>
       <div class="fields fields--one">
+        <label class="field"><span>Тип</span><select id="nKind">${Object.entries(NEWS_KINDS).map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</select></label>
         <label class="field"><span>Заголовок</span><input id="nTitle" maxlength="200" required></label>
-        <label class="field"><span>Рубрика</span><select id="nCat">${Object.entries(CATS).map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</select></label>
+        <label class="field"><span>Подзаголовок <small>необязательно</small></span><input id="nSubtitle" maxlength="300"></label>
+        <div class="field"><span>Направления (теги)</span><div class="chips">
+          ${Object.entries(NEWS_TAGS).map(([k, t]) => `<label class="chip chip--check"><input type="checkbox" name="nTag" value="${k}"> ${t}</label>`).join("")}
+        </div></div>
         <label class="field"><span>Краткий текст</span><textarea id="nText" rows="3" maxlength="1000"></textarea></label>
-        <label class="field"><span>Ссылка на источник <small>необязательно</small></span><input id="nUrl" type="url" placeholder="https://"></label>
+        <label class="field"><span id="nUrlLabel">Ссылка на источник <small>необязательно</small></span><input id="nUrl" type="url" placeholder="https://"></label>
+        <label class="field"><span>Картинка <small>необязательно: https:// или assets/…</small></span><input id="nImage" placeholder="assets/news/foto.jpg"></label>
       </div>
       <p class="form__error" id="nError" hidden></p>
       <button class="btn btn--primary" type="submit">Опубликовать</button>
     </form>
-    <div class="card"><h3>Добавленные новости</h3>
-      ${news.length ? `<ul class="news-admin">${news.map((n) => `<li><div><b>${esc(n.title)}</b><span class="muted">${CATS[n.cat] || ""} · ${fmtDate(n.created_at)}</span></div>
+    <div class="card"><h3>Добавленные публикации</h3>
+      ${news.length ? `<ul class="news-admin">${news.map((n) => `<li><div><b>${esc(n.title)}</b><span class="muted">${NEWS_KINDS[n.kind] || "Новости"}${n.tags ? " · " + n.tags.split(",").map((t) => NEWS_TAGS[t] || t).join(", ") : ""} · ${fmtDate(n.created_at)}</span></div>
         <button class="btn btn--sm btn--outline" data-delnews="${n.id}">Удалить</button></li>`).join("")}</ul>`
-      : `<p class="muted">Пока пусто. Новости отсюда появляются первыми на главной и на странице «Новости».</p>`}
+      : `<p class="muted">Пока пусто. Публикации отсюда появляются первыми на главной и в лентах направлений.</p>`}
     </div></div>`;
+  const kindSel = document.getElementById("nKind"), urlLabel = document.getElementById("nUrlLabel");
+  kindSel.addEventListener("change", () => {
+    urlLabel.innerHTML = kindSel.value === "method" ? "Ссылка на PDF <small>обязательно</small>"
+      : kindSel.value === "press" ? "Ссылка на публикацию <small>обязательно</small>"
+      : "Ссылка на источник <small>необязательно</small>";
+  });
   document.getElementById("newsForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const err = document.getElementById("nError");
+    err.hidden = true;
     try {
-      await Store.addNews({ title: document.getElementById("nTitle").value.trim(), cat: document.getElementById("nCat").value,
-        text: document.getElementById("nText").value.trim(), url: document.getElementById("nUrl").value.trim() });
+      await Store.addNews({ kind: kindSel.value, title: document.getElementById("nTitle").value.trim(),
+        subtitle: document.getElementById("nSubtitle").value.trim(),
+        tags: [...document.querySelectorAll("input[name=nTag]:checked")].map((c) => c.value),
+        text: document.getElementById("nText").value.trim(), url: document.getElementById("nUrl").value.trim(),
+        image: document.getElementById("nImage").value.trim() });
       refresh();
     } catch (ex) { err.textContent = ex.message; err.hidden = false; }
   });
